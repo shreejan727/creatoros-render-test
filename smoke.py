@@ -4,6 +4,8 @@ import json
 import subprocess
 import time
 import wave
+import sys
+from pathlib import Path
 
 import numpy as np
 from kokoro_onnx import Kokoro
@@ -12,15 +14,31 @@ from playwright.sync_api import sync_playwright
 start = time.monotonic()
 line = "Your router sends messages to your phone using radio waves."
 model = Kokoro("kokoro-v1.0.onnx", "voices-v1.0.bin")
-voice, sr = model.create(line, voice="am_michael", speed=0.95, lang="en-us")
-seconds = len(voice) / sr
-assert sr == 24000 and 2 < seconds < 9 and np.isfinite(voice).all()
-assert 0.002 < np.sqrt(np.mean(voice**2)) < 0.9
-with wave.open("voice.wav", "wb") as wav:
-    wav.setparams((1, 2, sr, 0, "NONE", "NONE"))
-    wav.writeframes((np.clip(voice, -1, 1) * 32767).astype("<i2").tobytes())
-with open("caption.srt", "w") as out:
-    out.write(f"1\n00:00:00,000 --> 00:00:{seconds:06.3f}".replace(".", ",") + "\n" + line + "\n")
+long_test = '--long' in sys.argv
+def stamp(ms):
+    return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+
+samples = 0
+with wave.open("voice.wav","wb") as wav, open("caption.srt","w") as captions:
+    wav.setparams((1,2,24000,0,"NONE","NONE"))
+    for i in range(60 if long_test else 1):
+        text = line
+        if long_test:
+            location = ("window","desk","door","wall","bookshelf","hallway")[i%6]
+            text = f"Test number {i+1}. {line} Check the signal strength near the {location} and record the result."
+        voice, sr = model.create(text, voice="am_michael", speed=0.95, lang="en-us")
+        assert sr == 24000 and 2 < len(voice)/sr < 16 and np.isfinite(voice).all()
+        assert 0.002 < np.sqrt(np.mean(voice**2)) < 0.9
+        if long_test:
+            voice = np.pad(voice, (0,max(4800,int(8.5*sr)-len(voice))))
+        wav.writeframes((np.clip(voice, -1, 1) * 32767).astype("<i2").tobytes())
+        captions.write(f"{i+1}\n{stamp(round(samples/24))} --> {stamp(round((samples+len(voice))/24))}\n{text}\n\n")
+        samples += len(voice)
+        if (i+1)%10==0: print(f"Speech {i+1}/60",flush=True)
+seconds = samples/sr
+speech_elapsed = time.monotonic()-start
+print(f"Speech ready {seconds:.3f}s, took {speech_elapsed:.2f}s",flush=True)
+if long_test: assert 480 <= seconds <= 720
 
 draw = """t=>{
 const canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
@@ -55,6 +73,7 @@ with sync_playwright() as pw:
     cmd = "ffmpeg -loglevel error -y -f image2pipe -framerate 24 -i - -i voice.wav -i caption.srt -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -c:s mov_text -movflags +faststart smoke.mp4"
     with subprocess.Popen(cmd.split(), stdin=subprocess.PIPE) as proc:
         for frame in range(round(seconds * fps)):
+            if frame % 2400 == 0: print(f"Frame {frame}", flush=True)
             proc.stdin.write(base64.b64decode(page.evaluate("t=>draw(t)", frame / fps)))
         proc.stdin.close()
         assert proc.wait() == 0
@@ -63,3 +82,9 @@ streams = json.loads(subprocess.check_output("ffprobe -v error -show_streams -of
 assert {s["codec_name"] for s in streams} == {"h264","aac","mov_text"}
 assert all(abs(float(s["duration"]) - seconds) < .12 for s in streams)
 print(f"Verified {seconds:.2f}s of audio, motion and captions in {time.monotonic()-start:.2f}s")
+
+if long_test:
+    report = dict(seconds=seconds, speech_elapsed=speech_elapsed, total_elapsed=time.monotonic()-start,
+                  frames=round(seconds*fps), bytes=Path('smoke.mp4').stat().st_size, scenes=60)
+    print(json.dumps(report))
+    Path('benchmark.json').write_text(json.dumps(report,indent=2))
