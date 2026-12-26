@@ -1,0 +1,54 @@
+name: CPU render integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [smoke.py, .github/workflows/render.yml, '.opencode/**']
+permissions:
+  contents: read
+concurrency:
+  group: render-check
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '1'
+      ONNX_PROVIDER: CPUExecutionProvider
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install CPU dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libespeak-ng1 fonts-liberation
+          python -m pip install -q kokoro-onnx==0.6.1 onnxruntime==1.22.1 numpy==2.2.6 playwright==1.55.0
+          python -m playwright install chromium --only-shell
+      - name: Download and verify model weights
+        run: |
+          for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+            curl -fsSL --retry 3 "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/$f" -o "$f"
+          done
+          echo '7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5  kokoro-v1.0.onnx' | sha256sum -c -
+          echo 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices-v1.0.bin' | sha256sum -c -
+      - name: Test speech, frames, captions and MP4
+        run: python smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-preview
+          path: smoke.mp4
+          retention-days: 1
+          if-no-files-found: error
+      - name: Test OpenCode CLI installation without credentials
+        run: |
+          npm install -g @opencode/cli@2.6.7
+          timeout 45 opencode --version
+          test -s .opencode/skills/render-check/SKILL.md
