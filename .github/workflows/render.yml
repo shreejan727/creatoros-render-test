@@ -17,13 +17,13 @@ jobs:
       OMP_NUM_THREADS: '1'
       ONNX_PROVIDER: CPUExecutionProvider
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Install CPU dependencies
@@ -41,7 +41,7 @@ jobs:
           echo 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices-v1.0.bin' | sha256sum -c -
       - name: Test speech, frames, captions and MP4
         run: python smoke.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: synthetic-preview
           path: smoke.mp4
